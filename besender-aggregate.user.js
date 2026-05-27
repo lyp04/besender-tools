@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BESENDER 良品/不良品聚合统计
 // @namespace    https://bms.besender.com/
-// @version      1.5.0
+// @version      1.5.1
 // @description  在型号列表页勾选多个型号汇总良品/不良品/总和；在型号详情页一键查看当日/区间统计。中国时间自动换算为本地时区，悬停显示原始中国时间。
 // @author       YupengLai
 // @match        *://bms.besender.com/bsd-warehouse/*
@@ -22,9 +22,6 @@
   const TIME_RE   = /(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})/g;
 
   const SERVER_TZ = 'Asia/Shanghai';
-
-  const RESULT_DEFECTIVE = 1;
-  const RESULT_GOOD      = 2;
 
   const STATUS_VOID = 3;
 
@@ -432,6 +429,10 @@
       delete baseParams.page; delete baseParams.limit;
       const PAGE_SIZE = 200;
       const first = await apiGet(API.manageList, Object.assign({}, baseParams, { page: 1, limit: PAGE_SIZE }));
+      if (first && first.code && first.code !== 200) {
+        body.innerHTML = `<div class="error">获取型号列表失败：${escapeHtml(first.cn_message || first.message || ('code ' + first.code))}</div>`;
+        return;
+      }
       let rows = (first && first.data) || [];
       const total = Number(first && first.meta && first.meta.total) || rows.length;
       const pages = Math.ceil(total / PAGE_SIZE);
@@ -441,7 +442,13 @@
           tasks.push(apiGet(API.manageList, Object.assign({}, baseParams, { page: p, limit: PAGE_SIZE })));
         }
         const more = await Promise.all(tasks);
-        more.forEach(r => { if (r && r.data) rows = rows.concat(r.data); });
+        more.forEach(r => {
+          if (r && r.code && r.code !== 200) {
+            console.warn('[BESENDER 聚合] 分页拉取失败', r);
+            return;
+          }
+          if (r && r.data) rows = rows.concat(r.data);
+        });
       }
       models = rows.map(r => {
         const p = r.product_info || {};
@@ -531,7 +538,7 @@
           start:        chinaStart,
           end:          chinaEnd,
         });
-        if (resp && resp.code) {
+        if (resp && resp.code && resp.code !== 200) {
           rows.push({ model: m, good: 0, bad: 0, scrap: 0, all: 0,
                       error: resp.cn_message || resp.message || ('code ' + resp.code) });
           continue;
@@ -655,7 +662,7 @@
           start: range.chinaStart,
           end:   range.chinaEnd,
         });
-        if (resp && resp.code) {
+        if (resp && resp.code && resp.code !== 200) {
           body.innerHTML = `<div class="error">${escapeHtml(resp.cn_message || resp.message || ('code ' + resp.code))}</div>`;
           return;
         }
