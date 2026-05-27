@@ -1,6 +1,4 @@
 (async () => {
-  const PAT        = '***REMOVED***';
-  const API_URL    = 'https://api.github.com/repos/lyp04/besender-tools/contents/besender-aggregate.user.js?ref=main';
   const CACHE_KEY  = 'scriptCache';
   const LOG_PREFIX = '[BESENDER Tools]';
 
@@ -8,35 +6,36 @@
 
   let code    = null;
   let version = null;
-  try {
-    const headers = {
-      'Authorization': 'Bearer ' + PAT,
-      'Accept':        'application/vnd.github.raw',
-    };
-    if (cached && cached.etag) headers['If-None-Match'] = cached.etag;
-    const r = await fetch(API_URL, { headers, cache: 'no-store' });
 
-    if (r.status === 304 && cached) {
-      code    = cached.code;
-      version = cached.version;
-    } else if (r.ok) {
-      code    = await r.text();
-      version = (code.match(/@version\s+(\S+)/) || [])[1] || null;
-      await chrome.storage.local.set({
-        [CACHE_KEY]: { code, etag: r.headers.get('ETag') || '', ts: Date.now(), version },
-      });
-    } else {
-      throw new Error('HTTP ' + r.status);
-    }
-  } catch (err) {
-    if (cached && cached.code) {
-      console.warn(LOG_PREFIX, '拉取失败，使用缓存：', err && err.message);
-      code    = cached.code;
-      version = cached.version;
-    } else {
-      console.error(LOG_PREFIX, '拉取失败且无缓存：', err);
-      return;
-    }
+  const response = await new Promise((resolve) => {
+    chrome.runtime.sendMessage(
+      { type: 'bsd-fetch-script', etag: cached && cached.etag },
+      (resp) => {
+        if (chrome.runtime.lastError) {
+          resolve({ ok: false, err: chrome.runtime.lastError.message });
+        } else {
+          resolve(resp || { ok: false, err: 'empty response' });
+        }
+      }
+    );
+  });
+
+  if (response.ok && response.notModified && cached) {
+    code    = cached.code;
+    version = cached.version;
+  } else if (response.ok && response.code) {
+    code    = response.code;
+    version = (code.match(/@version\s+(\S+)/) || [])[1] || null;
+    await chrome.storage.local.set({
+      [CACHE_KEY]: { code, etag: response.etag || '', ts: Date.now(), version },
+    });
+  } else if (cached && cached.code) {
+    console.warn(LOG_PREFIX, '拉取失败，使用缓存：', response.err || ('HTTP ' + response.status), response.body || '');
+    code    = cached.code;
+    version = cached.version;
+  } else {
+    console.error(LOG_PREFIX, '拉取失败且无缓存：', response.err || ('HTTP ' + response.status), response.body || '');
+    return;
   }
 
   if (!code) return;
