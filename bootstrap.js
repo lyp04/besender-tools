@@ -1,6 +1,6 @@
 (async () => {
   const PAT        = '***REMOVED***';
-  const RAW_URL    = 'https://raw.githubusercontent.com/lyp04/besender-tools/main/besender-aggregate.user.js';
+  const API_URL    = 'https://api.github.com/repos/lyp04/besender-tools/contents/besender-aggregate.user.js?ref=main';
   const CACHE_KEY  = 'scriptCache';
   const LOG_PREFIX = '[BESENDER Tools]';
 
@@ -9,9 +9,12 @@
   let code    = null;
   let version = null;
   try {
-    const headers = { 'Authorization': 'Bearer ' + PAT };
+    const headers = {
+      'Authorization': 'Bearer ' + PAT,
+      'Accept':        'application/vnd.github.raw',
+    };
     if (cached && cached.etag) headers['If-None-Match'] = cached.etag;
-    const r = await fetch(RAW_URL, { headers, cache: 'no-store' });
+    const r = await fetch(API_URL, { headers, cache: 'no-store' });
 
     if (r.status === 304 && cached) {
       code    = cached.code;
