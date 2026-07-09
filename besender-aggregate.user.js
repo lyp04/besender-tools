@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         BESENDER 良品/不良品聚合统计
 // @namespace    https://bms.besender.com/
-// @version      1.8.4
-// @description  在型号列表页勾选多个型号汇总良品/不良品/总和；在型号详情页一键查看当日/区间统计；在头程入库列表页按公司+预计到达时间窗+机型/SKU 反查在途/入库中订单的物料，可展开查看每单 ETA 并跳转详情；在 DOA / 维修(RP) 管理页按日期统计「完成」订单数量(公司沿用页面筛选)，可勾选同时统计另一类型得到 DOA+RP 合计。中国时间自动换算为本地时区，悬停显示原始中国时间。切换站内小标签页时面板及查询结果保留在内存中，仅在手动关闭面板或刷新页面时清空。
+// @version      1.9.0
+// @description  在型号列表页勾选多个型号汇总良品/不良品/总和，良品数可点 ▶ 展开 A/B/C 类等级明细；在型号详情页一键查看当日/区间统计；在头程入库列表页按公司+预计到达时间窗+机型/SKU 反查在途/入库中订单的物料，可展开查看每单 ETA 并跳转详情；在 DOA / 维修(RP) 管理页按日期统计「完成」订单数量(公司沿用页面筛选)，可勾选同时统计另一类型得到 DOA+RP 合计。中国时间自动换算为本地时区，悬停显示原始中国时间。切换站内小标签页时面板及查询结果保留在内存中，仅在手动关闭面板或刷新页面时清空。
 // @author       YupengLai
 // @match        *://bms.besender.com/bsd-warehouse/*
 // @run-at       document-idle
@@ -310,6 +310,12 @@
       }
       #${PANEL_ID} .expand-btn:hover {
         background: #f0f7ff; color: #2d8cf0; border-color: #2d8cf0;
+      }
+      #${PANEL_ID} td.good .expand-btn {
+        color: #19be6b; font-weight: 600;
+      }
+      #${PANEL_ID} td.good .expand-btn:hover {
+        background: #f0fff5; color: #19be6b; border-color: #19be6b;
       }
       #${PANEL_ID} .expand-btn .caret {
         margin-left: 4px; color: #888; font-size: 10px;
@@ -697,7 +703,7 @@
     const result = panel.querySelector('.result') || panel.querySelector('.body');
     result.innerHTML = `<div class="loading">查询 ${models.length} 个型号 (${escapeHtml(label)}) …</div>`;
 
-    const totals = { good: 0, bad: 0, all: 0 };
+    const totals = { good: 0, bad: 0, all: 0, grades: newGradeTally() };
     const rows = [];
     for (const m of models) {
       try {
@@ -708,7 +714,7 @@
           end:          chinaEnd,
         });
         if (resp && resp.code && resp.code !== 200) {
-          rows.push({ model: m, good: 0, bad: 0, all: 0,
+          rows.push({ model: m, good: 0, bad: 0, all: 0, grades: newGradeTally(),
                       error: resp.cn_message || resp.message || ('code ' + resp.code) });
           continue;
         }
@@ -718,42 +724,105 @@
         totals.good += c.good;
         totals.bad  += c.bad;
         totals.all  += c.all;
+        addGrades(totals.grades, c.grades);
       } catch (err) {
         console.error('[BESENDER 聚合] 查询失败', m, err);
-        rows.push({ model: m, good: 0, bad: 0, all: 0, error: err.message || String(err) });
+        rows.push({ model: m, good: 0, bad: 0, all: 0, grades: newGradeTally(),
+                    error: err.message || String(err) });
       }
     }
 
     renderSummary(result, rows, label, chinaStart, chinaEnd, totals);
   }
 
-  function isDefective(row) {
-    if (!row || typeof row !== 'object') return false;
+  function resultObjectOf(row) {
+    if (!row || typeof row !== 'object') return null;
     for (const k of Object.keys(row)) {
       const v = row[k];
       if (v && typeof v === 'object' && !Array.isArray(v)
           && 'sku' in v && 'name' in v && 'num' in v) {
-        if (!v.sku) return true;
-        if (typeof v.name === 'string' && /defective/i.test(v.name)) return true;
-        return false;
+        return v;
       }
+    }
+    return null;
+  }
+
+  function isDefective(row) {
+    const v = resultObjectOf(row);
+    if (v) {
+      if (!v.sku) return true;
+      if (typeof v.name === 'string' && /defective/i.test(v.name)) return true;
+      return false;
     }
     try { return /\bDefective item\b/.test(JSON.stringify(row)); }
     catch (_) { return false; }
   }
 
+  const GRADE_KEYS = ['A', 'B', 'C'];
+  const GRADE_RE = /([ABCabc])\s*类(?:\s*[-－—]?\s*([一-龥]{1,4}成))?/;
+  function gradeOf(row) {
+    const v = resultObjectOf(row);
+    if (!v || typeof v.name !== 'string') return null;
+    const m = GRADE_RE.exec(v.name);
+    if (!m) return null;
+    const grade = m[1].toUpperCase();
+    return { grade, label: grade + '类' + (m[2] ? '-' + m[2] : '') };
+  }
+
+  function newGradeTally() {
+    return { A: 0, B: 0, C: 0, other: 0, labels: {} };
+  }
+  function addGrades(into, from) {
+    for (const g of GRADE_KEYS) into[g] += from[g];
+    into.other += from.other;
+    for (const g of Object.keys(from.labels)) {
+      if (!into.labels[g]) into.labels[g] = from.labels[g];
+    }
+  }
+
   function classify(rows) {
     let good = 0, bad = 0;
+    const grades = newGradeTally();
     for (const r of rows) {
       if (r.status === STATUS_VOID) continue;
-      if (isDefective(r)) bad++; else good++;
+      if (isDefective(r)) { bad++; continue; }
+      good++;
+      const g = gradeOf(r);
+      if (g) {
+        grades[g.grade]++;
+        if (!grades.labels[g.grade]) grades.labels[g.grade] = g.label;
+      } else {
+        grades.other++;
+      }
     }
-    return { good, bad, all: good + bad };
+    return { good, bad, all: good + bad, grades };
   }
 
   function fmtRate(n, d) {
     if (!d) return '—';
     return (n / d * 100).toFixed(1) + '%';
+  }
+
+  function gradeToggleHtml(idx, good) {
+    if (!(good > 0)) return String(good);
+    return `<button type="button" class="expand-btn" data-idx="${idx}" title="展开查看 A/B/C 类明细">${good} <span class="caret">▶</span></button>`;
+  }
+
+  function gradeDetailRowHtml(idx, grades, good, colspan) {
+    const g = grades || newGradeTally();
+    const line = (lab, n) =>
+      `<tr><td>${escapeHtml(lab)}</td><td class="good">${n}</td><td class="rate">${fmtRate(n, good)}</td></tr>`;
+    const lines = GRADE_KEYS.map(k => line(g.labels[k] || (k + '类'), g[k])).join('')
+      + (g.other > 0 ? line('未标注等级', g.other) : '');
+    return `
+      <tr class="detail-row" data-parent-idx="${idx}" style="display:none">
+        <td colspan="${colspan}">
+          <table class="sub-table">
+            <thead><tr><th>良品等级</th><th>数量</th><th>占良品</th></tr></thead>
+            <tbody>${lines}</tbody>
+          </table>
+        </td>
+      </tr>`;
   }
 
   function renderSummary(container, rows, label, chinaStart, chinaEnd, totals) {
@@ -777,40 +846,45 @@
     container.innerHTML = `
       <div class="hint">
         本地 <b>${escapeHtml(label)}</b> (${escapeHtml(tz)}) 对应中国时间窗口：
-        <b>${escapeHtml(chinaStart)}</b> ~ <b>${escapeHtml(chinaEnd)}</b>
+        <b>${escapeHtml(chinaStart)}</b> ~ <b>${escapeHtml(chinaEnd)}</b><br>
+        点「良品」数字旁的 ▶ 展开 A/B/C 类明细。
       </div>
       <table class="summary">
         <thead>
           <tr>
             <th>SKU</th><th>型号</th>
-            <th title="翻新结果可用，非 Defective">良品</th>
+            <th title="翻新结果可用，非 Defective。点数字展开 A/B/C 类明细">良品</th>
             <th title="翻新结果为 Defective item — 即报废件">不良品</th>
             <th title="良品 + 不良品（不含工作流作废的录入）">总和</th>
             <th title="不良品 / 总和">报废率</th>
           </tr>
         </thead>
         <tbody>
-          ${visibleRows.map(r => `
+          ${visibleRows.map((r, i) => `
             <tr${r.error ? ' class="err-row"' : ''}>
               <td>${escapeHtml(r.model.sku)}</td>
               <td title="${escapeHtml(r.model.productName || '')}">${escapeHtml(r.model.model || r.model.productName || r.model.sku)}</td>
-              <td class="good">${r.good}</td>
+              <td class="good">${gradeToggleHtml(i, r.good)}</td>
               <td class="bad">${r.bad}</td>
               <td>${r.all}${r.error ? ' <span class="err-tag" title="' + escapeHtml(r.error) + '">⚠</span>' : ''}</td>
               <td class="rate">${fmtRate(r.bad, r.all)}</td>
             </tr>
+            ${r.good > 0 ? gradeDetailRowHtml(i, r.grades, r.good, 6) : ''}
           `).join('')}
           <tr class="total">
             <td colspan="2">合计 (${hiddenCount > 0 ? `${visibleRows.length} 有产出 / 共 ${rows.length}` : `${visibleRows.length} 个型号`})</td>
-            <td class="good">${totals.good}</td>
+            <td class="good">${gradeToggleHtml('total', totals.good)}</td>
             <td class="bad">${totals.bad}</td>
             <td>${totals.all}</td>
             <td class="rate">${fmtRate(totals.bad, totals.all)}</td>
           </tr>
+          ${totals.good > 0 ? gradeDetailRowHtml('total', totals.grades, totals.good, 6) : ''}
         </tbody>
       </table>
       ${errorRows.length ? `<div class="error" style="margin-top:8px">${errorRows.length} 个型号查询失败（鼠标放在 ⚠ 上看原因）</div>` : ''}
     `;
+
+    container.addEventListener('click', onResultClick);
   }
 
   async function initDetailPanel(panel) {
