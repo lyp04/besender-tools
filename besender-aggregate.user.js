@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BESENDER 良品/不良品聚合统计
 // @namespace    https://bms.besender.com/
-// @version      1.9.0
+// @version      1.9.1
 // @description  在型号列表页勾选多个型号汇总良品/不良品/总和，良品数可点 ▶ 展开 A/B/C 类等级明细；在型号详情页一键查看当日/区间统计；在头程入库列表页按公司+预计到达时间窗+机型/SKU 反查在途/入库中订单的物料，可展开查看每单 ETA 并跳转详情；在 DOA / 维修(RP) 管理页按日期统计「完成」订单数量(公司沿用页面筛选)，可勾选同时统计另一类型得到 DOA+RP 合计。中国时间自动换算为本地时区，悬停显示原始中国时间。切换站内小标签页时面板及查询结果保留在内存中，仅在手动关闭面板或刷新页面时清空。
 // @author       YupengLai
 // @match        *://bms.besender.com/bsd-warehouse/*
@@ -159,6 +159,10 @@
     const tz = localTZ();
     const now = new Date();
     return fmtInTZ(now, tz).slice(0, 10);
+  }
+
+  function pageLocalTodayStr() {
+    return fmtInTZ(new Date(), systemTZ()).slice(0, 10);
   }
 
   function localDateOffset(localDateStr, days) {
@@ -1588,7 +1592,7 @@
   }
 
   function openOrderCountPanel(kind) {
-    const today = localTodayStr();
+    const today = pageLocalTodayStr();
     const other = kind === 'doa' ? 'rp' : 'doa';
     const panel = document.createElement('div');
     panel.id = PANEL_ID;
@@ -1674,6 +1678,7 @@
   async function countOrders(kind, baseQuery, timeType, winStart, winEnd) {
     const params = Object.assign({}, baseQuery);
     delete params.type; delete params.type_arr; delete params.is_child;
+    if (kind === 'doa') delete params.service_type;
     delete params.page; delete params.limit;
     Object.assign(params, OC_TYPE[kind], {
       status:    OC_STATUS_DONE,
@@ -1684,10 +1689,17 @@
       limit:     1,
     });
     const resp = await apiGet(API.orderList, params);
-    const total = resp && resp.meta && Number(resp.meta.total);
-    if (Number.isFinite(total)) return total;
-    const arr = resp && resp.data;
-    return Array.isArray(arr) ? arr.length : 0;
+    if (!resp || typeof resp !== 'object') {
+      throw new Error('统计接口返回为空');
+    }
+    if (resp.code != null && Number(resp.code) !== 200) {
+      throw new Error(resp.cn_message || resp.message || ('统计接口错误（code ' + resp.code + '）'));
+    }
+    const rawTotal = resp.meta && resp.meta.total;
+    const total = Number(rawTotal);
+    if (rawTotal !== undefined && rawTotal !== null && rawTotal !== ''
+        && Number.isFinite(total) && total >= 0) return total;
+    throw new Error('统计接口缺少有效的 meta.total');
   }
 
   async function runOrderCount(panel, kind) {
@@ -1698,7 +1710,11 @@
     const dr = readOrderDateRange(panel);
     if (!dr) { flash(body, '请选择有效日期'); return; }
 
-    const base = readOrderPageQuery() || {};
+    const base = readOrderPageQuery();
+    if (!base) {
+      flash(body, '未找到页面筛选条件，请等列表加载完成后重试');
+      return;
+    }
     flattenParams(base);
     const companyId    = base.user_id != null ? base.user_id : '';
     const companyLabel = companyNameById(companyId);
@@ -1764,21 +1780,36 @@
     syncPanelAttachment();
   }
 
-  ;(function patchHistory(){
+  ;(function watchRoutes(){
     if (window.__bsdAggPatched) return;
     window.__bsdAggPatched = true;
+    let lastRoute = location.pathname + location.search + location.hash;
+    let pending = null;
+
+    function scheduleBootIfChanged() {
+      const nextRoute = location.pathname + location.search + location.hash;
+      if (nextRoute === lastRoute) return;
+      lastRoute = nextRoute;
+      if (pending) clearTimeout(pending);
+      pending = setTimeout(() => {
+        pending = null;
+        boot();
+      }, 150);
+    }
+
     for (const k of ['pushState', 'replaceState']) {
       const orig = history[k];
       history[k] = function () {
         const r = orig.apply(this, arguments);
-        window.dispatchEvent(new Event('bsd-route'));
+        scheduleBootIfChanged();
         return r;
       };
     }
-    window.addEventListener('popstate', () => window.dispatchEvent(new Event('bsd-route')));
+    window.addEventListener('popstate', scheduleBootIfChanged);
+    window.addEventListener('hashchange', scheduleBootIfChanged);
+    setInterval(scheduleBootIfChanged, 250);
   })();
 
-  window.addEventListener('bsd-route', () => setTimeout(boot, 300));
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
   } else {
