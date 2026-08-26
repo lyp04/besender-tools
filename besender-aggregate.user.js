@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BESENDER 良品/不良品聚合统计
 // @namespace    https://bms.besender.com/
-// @version      1.11.0
+// @version      1.12.0
 // @description  BESENDER 业务统计、Dashboard 同 token 打开 BMS，以及 BMS 头像菜单安全复制 Token。
 // @author       YupengLai
 // @match        https://bms.besender.com/bsd-warehouse/*
@@ -24,11 +24,20 @@
   const TIME_CLS  = 'bsd-agg-time';
   const TIME_RE   = /(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})/g;
 
-  const SERVER_TZ = 'Asia/Shanghai';
+  const FALLBACK_SERVER_TZ = 'Asia/Shanghai';
+  const ACCOUNT_TZ_TTL_MS   = 30 * 60 * 1000;
+  const ACCOUNT_TZ_RETRY_MS = 5 * 60 * 1000;
+  let accountTZ = '';
+  let accountTZAccount = '';
+  let accountTZCheckedAt = 0;
+  let accountTZWarning = '';
+  let accountTZPending = null;
+  function serverTZ() { return accountTZ || FALLBACK_SERVER_TZ; }
 
   const STATUS_VOID = 3;
 
   const API = {
+    userInfo:          '/users/userInfo',
     manageList:        '/retreadOptimized/getRetreadManageList',
     retreadAll:        '/retreadOptimized/retreadDataListNoPage',
     inboundList:       '/warehouse/warehouse/inboundOrderList',
@@ -588,7 +597,87 @@
     const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(String(str || '').trim());
     if (!m) return null;
     const [_, Y, Mo, D, h, mi, s] = m.map(Number);
-    return new Date(Date.UTC(Y, Mo - 1, D, h - 8, mi, s));
+    try {
+      return localWallToUTC(Y, Mo, D, h, mi, s, serverTZ());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function normalizeTimeZone(value) {
+    const text = String(value == null ? '' : value).trim();
+    if (!/^[A-Za-z0-9_+\-/]{1,64}$/.test(text)) return '';
+    try {
+      return new Intl.DateTimeFormat('en-US', { timeZone: text }).resolvedOptions().timeZone || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function refreshAccountTimeZoneDisplay() {
+    try {
+      relabelDecoratedTimes(localTZ(), 'general');
+      relabelDecoratedTimes(afterSaleRepairStatsTZ(), 'afterSaleRepair');
+    } catch (_) {}
+  }
+
+  function setAccountTimeZone(tz, meta) {
+    const zone = normalizeTimeZone(tz);
+    const previous = serverTZ();
+    accountTZ = zone;
+    accountTZCheckedAt = Date.now();
+    accountTZWarning = zone ? '' : String((meta && meta.warning) || '');
+    if (meta && meta.account !== undefined) accountTZAccount = String(meta.account || '');
+    if (serverTZ() !== previous) refreshAccountTimeZoneDisplay();
+    return serverTZ();
+  }
+
+  function accountTimeZoneState() {
+    return {
+      timezone: serverTZ(),
+      resolved: !!accountTZ,
+      account: accountTZAccount,
+      warning: accountTZWarning,
+      checkedAt: accountTZCheckedAt,
+    };
+  }
+
+  async function ensureAccountTimeZone(force) {
+    const ttl = accountTZ ? ACCOUNT_TZ_TTL_MS : ACCOUNT_TZ_RETRY_MS;
+    if (!force && accountTZCheckedAt && Date.now() - accountTZCheckedAt < ttl) return serverTZ();
+    if (accountTZPending) return accountTZPending;
+    accountTZPending = (async () => {
+      try {
+        const handle = findVueApi();
+        if (!handle || !handle.axios) return serverTZ();
+        const r = await handle.axios.request({
+          url: API.userInfo, method: 'get', params: { timestamp: Date.now() },
+        });
+        const body = r && r.data;
+        const profile = body && body.data && typeof body.data === 'object' && !Array.isArray(body.data)
+          ? body.data : null;
+        const raw = profile ? profile.timezone : undefined;
+        const zone = normalizeTimeZone(raw);
+        return setAccountTimeZone(zone, {
+          account: profile ? String(profile.account || profile.email || '') : '',
+          warning: zone ? '' : `账号资料未提供有效时区（${raw == null || raw === '' ? '空' : raw}），暂按 ${FALLBACK_SERVER_TZ} 解释 BMS 时间`,
+        });
+      } catch (err) {
+        return setAccountTimeZone('', {
+          warning: `读取账号时区失败，暂按 ${FALLBACK_SERVER_TZ} 解释 BMS 时间：${(err && err.message) || err}`,
+        });
+      } finally {
+        accountTZPending = null;
+      }
+    })();
+    return accountTZPending;
+  }
+
+  function accountTimeZoneHint() {
+    const state = accountTimeZoneState();
+    return state.warning
+      ? `<br><span class="warn">⚠ ${escapeHtml(state.warning)}</span>`
+      : '';
   }
 
   function fmtInTZ(date, tz) {
@@ -709,8 +798,8 @@
         timezone: tz,
         localStart: `${start} 00:00:00`,
         localEnd: `${end} 23:59:59`,
-        chinaStart: fmtInTZ(startUTC, SERVER_TZ),
-        chinaEnd: fmtInTZ(endUTC, SERVER_TZ),
+        chinaStart: fmtInTZ(startUTC, serverTZ()),
+        chinaEnd: fmtInTZ(endUTC, serverTZ()),
       };
     } catch (_) {
       return null;
@@ -1299,6 +1388,7 @@
     });
 
     run.addEventListener('click', async () => {
+      await ensureAccountTimeZone();
       const chosen = Array.from(list.querySelectorAll('input[type=checkbox]:checked'))
         .map(b => models[Number(b.dataset.i)]);
       if (!chosen.length) {
@@ -1462,8 +1552,8 @@
     if (!visibleRows.length) {
       container.innerHTML = `
         <div class="hint">
-          本地 <b>${escapeHtml(label)}</b> (${escapeHtml(tz)}) 对应中国时间窗口：
-          <b>${escapeHtml(chinaStart)}</b> ~ <b>${escapeHtml(chinaEnd)}</b>
+          本地 <b>${escapeHtml(label)}</b> (${escapeHtml(tz)}) 对应 BMS 查询窗口（${escapeHtml(serverTZ())}）：
+          <b>${escapeHtml(chinaStart)}</b> ~ <b>${escapeHtml(chinaEnd)}</b>${accountTimeZoneHint()}
         </div>
         <div class="empty">所选 ${rows.length} 个型号在该时段均无产出</div>
       `;
@@ -1472,8 +1562,8 @@
 
     container.innerHTML = `
       <div class="hint">
-        本地 <b>${escapeHtml(label)}</b> (${escapeHtml(tz)}) 对应中国时间窗口：
-        <b>${escapeHtml(chinaStart)}</b> ~ <b>${escapeHtml(chinaEnd)}</b><br>
+        本地 <b>${escapeHtml(label)}</b> (${escapeHtml(tz)}) 对应 BMS 查询窗口（${escapeHtml(serverTZ())}）：
+        <b>${escapeHtml(chinaStart)}</b> ~ <b>${escapeHtml(chinaEnd)}</b>${accountTimeZoneHint()}<br>
         点「良品」数字旁的 ▶ 展开 A/B/C 类明细。
       </div>
       <table class="summary">
@@ -1534,6 +1624,7 @@
     const model = { sku, model: modelCode, productName, manage_id, warehouse_id, auditable: '' };
 
     async function refresh() {
+      await ensureAccountTimeZone();
       const range = readPanelDateRange(panel);
       if (!range) { body.innerHTML = '<div class="error">日期格式错误</div>'; return; }
       body.innerHTML = `<div class="loading">查询 ${escapeHtml(sku || manage_id)} (${escapeHtml(range.label)}) …</div>`;
@@ -1658,6 +1749,7 @@
     result.innerHTML = '<div class="empty">请选择公司并输入机型或 SKU 后点击「搜索」</div>';
 
     async function run() {
+      await ensureAccountTimeZone();
       const model = modelInput.value.trim();
       const sku   = skuInput.value.trim();
       if (!model && !sku) { flash(body, '请输入机型或 SKU'); return; }
@@ -2139,7 +2231,7 @@
       const china = el.dataset.china || '';
       const tz    = el.dataset.localTz || localTZ();
       tip.innerHTML = `
-        <div class="row"><span class="label">中国时间</span><span>${escapeHtml(china)}</span></div>
+        <div class="row"><span class="label">BMS 原文 (${escapeHtml(serverTZ())})</span><span>${escapeHtml(china)}</span></div>
         <div class="row"><span class="label">本地 (${escapeHtml(tz)})</span><span>${escapeHtml(el.textContent)}</span></div>
       `;
       tip.style.display = 'block';
@@ -2722,6 +2814,7 @@
   async function runAfterSaleRepairCount(panel) {
     const body = panel.querySelector('.body');
     const run = panel.querySelector('.run');
+    await ensureAccountTimeZone();
     const dr = readAfterSaleRepairDateRange(panel);
     if (!dr) { flash(body, '请选择有效日期和统计时区'); return; }
 
@@ -2811,7 +2904,7 @@
       <div class="hint">
         本地日期 <b>${escapeHtml(o.dr.localStart)}</b> ~ <b>${escapeHtml(o.dr.localEnd)}</b>
         （${escapeHtml(o.dr.timezone)}）<br>
-        中国查询窗口 <b>${escapeHtml(o.dr.chinaStart)}</b> ~ <b>${escapeHtml(o.dr.chinaEnd)}</b><br>
+        BMS 查询窗口（${escapeHtml(serverTZ())}） <b>${escapeHtml(o.dr.chinaStart)}</b> ~ <b>${escapeHtml(o.dr.chinaEnd)}</b>${accountTimeZoneHint()}<br>
         公司：<b>${escapeHtml(o.companyLabel)}</b>（沿用售后维修页面筛选）<br>
         口径：<b>当前新订单按创建时间；当前进行中按开始时间；已完成按完成时间</b><br>
         新订单与进行中限定当前状态；已完成按完成事件统计（已出库仍计入完成）。
@@ -2831,6 +2924,7 @@
 
   function boot() {
     injectStyle();
+    ensureAccountTimeZone().catch(() => {});
     if (isAggregablePage()) {
       const k = pageKind();
       ensureFab();
