@@ -23,16 +23,15 @@ function loadHooks({
     if (globalThis.__apiHandler) return globalThis.__apiHandler(path, params);
     return globalThis.__apiResponses ? globalThis.__apiResponses.shift() : globalThis.__apiResponse;
   }
-
-  // ── Floating action button`;
+`;
 
   let instrumented = source.replace(
-    /  async function apiGet\(path, params\) \{[\s\S]*?\n  \}\n\n  \/\/ ── Floating action button/,
+    /  async function apiGet\(path, params\) \{[\s\S]*?\n  \}\n/,
     apiStub,
   );
   assert.notEqual(instrumented, source, 'apiGet test seam must be installed');
 
-  const bootMarker = '  // ── Boot ────────────────────────────────────────────────────────────────';
+  const bootMarker = '  function isAggregablePage() {';
   instrumented = instrumented.replace(
     bootMarker,
     `  globalThis.__testHooks = {
@@ -122,10 +121,9 @@ function loadRouteHarness({ initialPath = '/bsd-warehouse/engineerDoa' } = {}) {
   const bootStub = `  function boot() {
     globalThis.__bootKinds.push(pageKind());
   }
-
-  // Vue SPA:`;
+`;
   const instrumented = source.replace(
-    /  function boot\(\) \{[\s\S]*?\n  \}\n\n  \/\/ Vue SPA:/,
+    /  function boot\(\) \{[\s\S]*?\n  \}\n/,
     bootStub,
   );
   assert.notEqual(instrumented, source, 'boot test seam must be installed');

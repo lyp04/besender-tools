@@ -142,7 +142,7 @@ class FakeCustomEvent {
 }
 
 function instrumentBridgeHooks() {
-  const bootMarker = '  // ── Boot ────────────────────────────────────────────────────────────────';
+  const bootMarker = '  function isAggregablePage() {';
   const instrumented = source.replace(
     bootMarker,
     `  globalThis.__bridgeHooks = {
