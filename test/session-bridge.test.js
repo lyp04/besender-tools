@@ -9,8 +9,9 @@ const vm = require('node:vm');
 const sourcePath = path.join(__dirname, '..', 'besender-aggregate.user.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
 
-const ROOT_ORIGIN = 'https://besender.lyp04.com';
 const VIEW_ORIGIN = 'https://dashboard.besender.lyp04.com';
+const WAREHOUSE_ORIGIN = 'https://warehouse.besender.lyp04.com';
+const ALL_ORIGINS = [VIEW_ORIGIN, WAREHOUSE_ORIGIN];
 
 class FakeClassList {
   constructor() { this.values = new Set(); }
@@ -142,7 +143,7 @@ class FakeCustomEvent {
 }
 
 function instrumentBridgeHooks() {
-  const bootMarker = '  function isAggregablePage() {';
+  const bootMarker = '  const bridgeOrigin = currentOrigin();';
   const instrumented = source.replace(
     bootMarker,
     `  globalThis.__bridgeHooks = {
@@ -259,17 +260,18 @@ function menuItem(text, iconFragment = '') {
 test('userscript metadata is narrowly scoped and runs before BMS application code', () => {
   assert.match(source, /@match\s+https:\/\/bms\.besender\.com\/bsd-warehouse\/\*/);
   assert.match(source, /@match\s+https:\/\/bms\.besender\.com\/bsdAdmin\/\*/);
-  assert.match(source, /@match\s+https:\/\/besender\.lyp04\.com\/\*/);
+  assert.doesNotMatch(source, /@match\s+https:\/\/besender\.lyp04\.com/);
   assert.match(source, /@match\s+https:\/\/dashboard\.besender\.lyp04\.com\/\*/);
+  assert.match(source, /@match\s+https:\/\/warehouse\.besender\.lyp04\.com\/\*/);
   assert.doesNotMatch(source, /view\.besender\.lyp04\.com/);
   assert.doesNotMatch(source, /@match\s+https:\/\/\*\./);
   assert.match(source, /@run-at\s+document-start/);
   assert.match(source, /@noframes/);
 });
 
-test('Dashboard origin allowlist is exactly the two known origins', () => {
+test('Dashboard origin allowlist is exactly the two panels', () => {
   const { hooks } = loadBridgeHarness();
-  assert.deepEqual(Array.from(hooks.DASHBOARD_ORIGINS), [ROOT_ORIGIN, VIEW_ORIGIN]);
+  assert.deepEqual(Array.from(hooks.DASHBOARD_ORIGINS), ALL_ORIGINS);
 });
 
 test('token normalization produces exactly one Bearer prefix and rejects malformed values', () => {
@@ -325,7 +327,7 @@ test('BMS receiver accepts one nonce-bound transfer only from the exact Dashboar
   assert.equal(receiver.popupNonce, 'popup_nonce_1234567890abcdef');
   assert.equal(window.listenerCount('message'), 1);
   assert.equal(sent.length, 2);
-  assert.deepEqual(sent.map(item => item.targetOrigin), [ROOT_ORIGIN, VIEW_ORIGIN]);
+  assert.deepEqual(sent.map(item => item.targetOrigin), ALL_ORIGINS);
   for (const item of sent) {
     assert.deepEqual({ ...item.message }, {
       type: 'besender-tools:bms-ready',
@@ -388,7 +390,7 @@ test('BMS receiver accepts one nonce-bound transfer only from the exact Dashboar
   assert.equal(harness.storageWrites.length, 0);
 });
 
-test('BMS receiver also accepts the root origin and replies only to it', () => {
+for (const panelOrigin of ALL_ORIGINS) test(`BMS receiver accepts ${panelOrigin} and replies only to it`, () => {
   const harness = loadBridgeHarness({ pathname: '/bsd-warehouse/home' });
   const { hooks, window, document } = harness;
   const sent = [];
@@ -400,7 +402,7 @@ test('BMS receiver also accepts the root origin and replies only to it', () => {
   const readyCount = sent.length;
 
   window.emit('message', {
-    origin: ROOT_ORIGIN,
+    origin: panelOrigin,
     source: dashboardWindow,
     data: {
       type: 'besender-tools:token-transfer',
@@ -413,12 +415,13 @@ test('BMS receiver also accepts the root origin and replies only to it', () => {
   });
   assert.equal(document.writes.length, 1);
   assert.equal(sent.length, readyCount + 1);
-  assert.equal(sent.at(-1).targetOrigin, ROOT_ORIGIN);
+  assert.equal(sent.at(-1).targetOrigin, panelOrigin);
   assert.equal(sent.at(-1).message.ok, true);
 });
 
 test('BMS receiver rejects look-alike, non-https, ported and other-subdomain origins', () => {
   const rejected = [
+    'https://besender.lyp04.com',
     'https://evilbesender.lyp04.com',
     'https://besender.lyp04.com.evil.com',
     'https://evil.com/besender.lyp04.com',
@@ -428,6 +431,7 @@ test('BMS receiver rejects look-alike, non-https, ported and other-subdomain ori
     'https://besender.lyp04.com:8443',
     'https://dashboard.besender.lyp04.com:8443',
     'https://pack.besender.lyp04.com',
+    'http://warehouse.besender.lyp04.com',
     'https://a.dashboard.besender.lyp04.com',
     'https://view.besender.lyp04.com',
     'https://BESENDER.LYP04.COM.',
@@ -471,7 +475,7 @@ test('bms-ready is never posted with a wildcard target origin', () => {
   hooks.installBmsSessionReceiver();
   assert.ok(targets.length > 0);
   assert.equal(targets.includes('*'), false);
-  assert.ok(targets.every(origin => origin === ROOT_ORIGIN || origin === VIEW_ORIGIN));
+  assert.ok(targets.every(origin => ALL_ORIGINS.includes(origin)));
 });
 
 test('BMS receiver rejects unsupported roles without writing a cookie or leaking the token', () => {

@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Besender Tools",
+  "version": "2.0.0",
+  "description": "从数据面板、仓库面板直接登录并打开 BMS，以及在 BMS 头像菜单中复制 Token。",
+  "minimum_chrome_version": "111",
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://bms.besender.com/bsd-warehouse/*",
+        "https://bms.besender.com/bsdAdmin/*",
+        "https://dashboard.besender.lyp04.com/*",
+        "https://warehouse.besender.lyp04.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}

@@ -1,34 +1,36 @@
 # besender-tools
 
-BESENDER 内部使用的 Tampermonkey 用户脚本，为 BMS 页面补充统计面板和若干便捷功能。
+BESENDER 内部使用的 Chrome 扩展：在数据面板或仓库面板点击「BMS 面板」，直接以本人账号登录并打开 BMS。
 
 ## 安装
 
-1. 安装 [Tampermonkey](https://www.tampermonkey.net/) 浏览器扩展
-2. 打开下面的链接，在 Tampermonkey 弹出的对话框中点「Install」：
+适用于电脑上的 Chrome 和 Edge，每个浏览器安装一次，之后自动更新。
 
-   <https://raw.githubusercontent.com/lyp04/besender-tools/main/besender-aggregate.user.js>
-
-3. 打开 BMS 的统计相关页面，右下角出现 📊 按钮即安装成功
-
-Tampermonkey 会自动检查更新（默认每天一次）。要立即更新：Tampermonkey 控制台 → 该脚本 → 「Check for userscript updates」。
+扩展通过 Chrome 应用商店安装。它在商店中不公开列出，需要用安装链接打开。装好后刷新数据面板或仓库面板，再点击「BMS 面板」。
 
 ## 功能
 
-- 翻新型号良品 / 不良品聚合统计（单日或日期区间），含等级明细与报废率
-- 头程入库物料 / 机型反查
-- 售后维修、工程师 RP / DOA 完成统计
-- 时间按所选时区显示
-- Dashboard 与 BMS 之间的登录交接，以及一键复制 Token
+- 从数据面板、仓库面板登录并打开 BMS
+- 在 BMS 头像菜单中复制 Token
+
+扩展只在 BMS、数据面板和仓库面板的网页上运行，不申请其他权限，也不把登录信息发送给第三方。详见[隐私声明](PRIVACY.md)。
+
+## Tampermonkey 脚本
+
+`besender-aggregate.user.js` 与扩展是同一份代码，保留给已经安装脚本的浏览器，Tampermonkey 会自动更新它。新安装请使用扩展。两者同时存在时不会重复执行，装好扩展后可以删除脚本。
+
+2.0.0 起不再提供 BMS 页面上的统计面板和时区换算。
 
 ## 开发
 
 ```bash
 git clone https://github.com/lyp04/besender-tools.git
 cd besender-tools
-# 修改 besender-aggregate.user.js，记得更新 @version
-npm run build
-npm test
+# 修改 besender-aggregate.user.js，并更新 @version
+npm run build   # 检查语法，生成 besender-tools-chrome.zip
+npm test        # 先打包，再运行测试
 ```
 
-推送到 `main` 后，已安装的浏览器会在下次检查更新时拿到新版本。
+- 扩展的版本号由构建脚本从 `@version` 写入 `extension/manifest.json`。
+- 增加或减少适用的网址时，脚本头部的 `@match` 和 `extension/manifest.json` 的 `matches` 要一起改。
+- 安装包不提交到仓库。商店的提交资料和步骤见 [store/README.md](store/README.md)。
