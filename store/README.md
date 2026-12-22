@@ -9,7 +9,7 @@
 3. 按下面的内容填写各页。
 4. 点击「Submit for review」。
 
-上传后，后台会给出扩展编号（Item ID）。面板的安装说明用它拼出安装链接：`https://chromewebstore.google.com/detail/<扩展编号>`。
+扩展编号是 `ibjfochpdghcpmigdjmidneadpooblnk`，安装链接是 <https://chromewebstore.google.com/detail/ibjfochpdghcpmigdjmidneadpooblnk>，两个面板的安装说明用的就是它。
 
 ## Store listing
 

@@ -6,7 +6,7 @@ BESENDER 内部使用的 Chrome 扩展：在数据面板或仓库面板点击「
 
 适用于电脑上的 Chrome 和 Edge，每个浏览器安装一次，之后自动更新。
 
-扩展通过 Chrome 应用商店安装。它在商店中不公开列出，需要用安装链接打开。装好后刷新数据面板或仓库面板，再点击「BMS 面板」。
+从 Chrome 应用商店安装：<https://chromewebstore.google.com/detail/ibjfochpdghcpmigdjmidneadpooblnk>。扩展不公开列出，只能用这个链接打开。装好后刷新数据面板或仓库面板，再点击「BMS 面板」。
 
 ## 功能
 
